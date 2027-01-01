@@ -31,10 +31,6 @@ namespace InnerMediaPlayer.Logical
         private readonly Line.Factory _factory;
         private readonly Network _network;
 
-        //每句歌词时长的计时器
-        private readonly Stopwatch _stopwatch;
-        //暂停期间需要减去的计时器数值
-        private readonly Stopwatch _minusStopwatch;
         //以歌曲id为key,Lyric为value的字典
         private readonly Dictionary<long, Lyric> _lyrics;
 
@@ -95,8 +91,6 @@ namespace InnerMediaPlayer.Logical
             _sparePlayingColor = new Color32(125, 125, 125, 255);
             _spareNotPlayingColor = new Color32(125, 125, 125, 255);
             _lyrics = new Dictionary<long, Lyric>(20);
-            _stopwatch = new Stopwatch();
-            _minusStopwatch = new Stopwatch();
             this.taskQueue = taskQueue;
             this.interruptTaskQueue = interruptTaskQueue;
             _signalBus = signalBus;
@@ -368,14 +362,15 @@ namespace InnerMediaPlayer.Logical
         /// <returns>任务是否被中断执行？</returns>
         private async Task<bool> CountDownTimerAsync(double maxTime, long id, Action resetContentPosY, CancellationTokenSource token, IProgress<TaskStatus> progress)
         {
+            //使用局部计时器，避免不同歌词显示任务共用字段互相重置计时（调整进度取消旧任务时其finally会重置新任务刚开始的计时器）
+            Stopwatch localStopwatch = new Stopwatch();
+            Stopwatch localMinusStopwatch = new Stopwatch();
             try
             {
-                _stopwatch.Reset();
-                _minusStopwatch.Reset();
-                _stopwatch.Start();
+                localStopwatch.Start();
                 //计算开始后如果暂停则需要减去暂停期间的时间
                 double minusSeconds = 0d;
-                while (_stopwatch.Elapsed.TotalSeconds - minusSeconds < maxTime)
+                while (localStopwatch.Elapsed.TotalSeconds - minusSeconds < maxTime)
                 {
                     await Task.Yield();
                     if (!Application.isPlaying)
@@ -392,7 +387,7 @@ namespace InnerMediaPlayer.Logical
                     resetContentPosY();
 
                     if (_playingList.Pause)
-                        _minusStopwatch.Start();
+                        localMinusStopwatch.Start();
                     while (_playingList.Pause)
                     {
                         await Task.Yield();
@@ -403,23 +398,23 @@ namespace InnerMediaPlayer.Logical
                         }
                     }
 
-                    if (!_minusStopwatch.IsRunning)
+                    if (!localMinusStopwatch.IsRunning)
                         continue;
-                    minusSeconds += _minusStopwatch.Elapsed.TotalSeconds;
-                    _minusStopwatch.Reset();
+                    minusSeconds += localMinusStopwatch.Elapsed.TotalSeconds;
+                    localMinusStopwatch.Reset();
                 }
 
                 //暂停且删除当前曲目后，应不再滚动歌词
                 if (!_lyrics.ContainsKey(id) || !Application.isPlaying)
                 {
-                    _stopwatch.Reset();
+                    localStopwatch.Reset();
                     progress.Report(TaskStatus.Canceled);
                     return true;
                 }
 #if UNITY_EDITOR && UNITY_DEBUG
-                Debug.Log((_stopwatch.Elapsed.TotalSeconds - minusSeconds, maxTime));
+                Debug.Log((localStopwatch.Elapsed.TotalSeconds - minusSeconds, maxTime));
 #endif
-                _stopwatch.Reset();
+                localStopwatch.Reset();
                 return false;
             }
             catch (Exception e)
@@ -430,8 +425,8 @@ namespace InnerMediaPlayer.Logical
             }
             finally
             {
-                _stopwatch.Reset();
-                _minusStopwatch.Reset();
+                localStopwatch.Reset();
+                localMinusStopwatch.Reset();
             }
         }
 
