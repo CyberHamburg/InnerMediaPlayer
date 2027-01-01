@@ -431,8 +431,9 @@ namespace InnerMediaPlayer.Logical
                 switch (stopByForce)
                 {
                     case true:
-                        //重置时间，否则会导致不从开始播放
-                        _audioSource.timeSamples = 0;
+                        //重置时间，否则会导致不从开始播放（没有音频片段时设置 timeSamples 是无效操作且会触发警告）
+                        if (_audioSource.clip != null)
+                            _audioSource.timeSamples = 0;
                         Pause = false;
                         if (disposedSongId != currentPlaying.Value._id)
                             Play();
@@ -475,8 +476,9 @@ namespace InnerMediaPlayer.Logical
                         break;
                 }
 
-                //重置时间，否则会导致不从开始播放
-                _audioSource.timeSamples = 0;
+                //重置时间，否则会导致不从开始播放（歌曲可能在播放期间被删除，clip 会为空）
+                if (_audioSource.clip != null)
+                    _audioSource.timeSamples = 0;
                 //播放完一首歌后或被歌曲中断后隐藏当前歌词，为下一首歌准备
                 lyric.Disable(currentPlaying.Value._id);
                 //歌曲被中断后重置pause状态
