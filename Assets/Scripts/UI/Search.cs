@@ -593,73 +593,90 @@ namespace InnerMediaPlayer.UI
                 return;
             }
             
-            switch (_searchType)
+            try
             {
-                case SearchType.Song:
-                    if (result.result?.songs == null)
-                    {
+                switch (_searchType)
+                {
+                    case SearchType.Song:
+                        if (result.result?.songs == null)
+                        {
+                            ResetSongItem(_songItemConfig._songItems, true);
+                            _whereNullResult |= WhereNullResult.Song;
+                            _nullResult.SetActive(true);
+                            _isSearching = false;
+                            break;
+                        }
+
                         ResetSongItem(_songItemConfig._songItems, true);
-                        _whereNullResult |= WhereNullResult.Song;
-                        _nullResult.SetActive(true);
-                        _isSearching = false;
+                        EscapeWhiteSpace(result.result.songs);
+                        _searchedResultCounter = result.result.songCount;
+                        result.result.songs = PlaylistUtility.SortByRelationship(result.result.songs, _requestJsonData.s);
+                        List<ISongBindable> relationshipSortables = result.result.songs.Cast<ISongBindable>().ToList();
+                        _songItemConfig._enabledSongsCount = relationshipSortables.Count;
+                        await BindSongData(relationshipSortables, _songItemConfig._songItems, token, progress);
+                        progress.Report(TaskStatus.Running);
                         break;
-                    }
+                    case SearchType.Artist:
+                        //如果搜索到是一些屏蔽词或者没有搜索结果的话，提示为空并返回结果
+                        if (result.result?.artists == null)
+                        {
+                            ResetCellItem(WhereNullResult.Artist, _artistItemConfig);
+                            _whereNullResult |= WhereNullResult.Artist;
+                            _nullResult.SetActive(true);
+                            _isSearching = false;
+                            return;
+                        }
 
-                    ResetSongItem(_songItemConfig._songItems, true);
-                    EscapeWhiteSpace(result.result.songs);
-                    _searchedResultCounter = result.result.songCount;
-                    result.result.songs = PlaylistUtility.SortByRelationship(result.result.songs, _requestJsonData.s);
-                    List<ISongBindable> relationshipSortables = result.result.songs.Cast<ISongBindable>().ToList();
-                    _songItemConfig._enabledSongsCount = relationshipSortables.Count;
-                    await BindSongData(relationshipSortables, _songItemConfig._songItems, token, progress);
-                    progress.Report(TaskStatus.Running);
-                    break;
-                case SearchType.Artist:
-                    //如果搜索到是一些屏蔽词或者没有搜索结果的话，提示为空并返回结果
-                    if (result.result?.artists == null)
-                    {
                         ResetCellItem(WhereNullResult.Artist, _artistItemConfig);
-                        _whereNullResult |= WhereNullResult.Artist;
-                        _nullResult.SetActive(true);
-                        _isSearching = false;
-                        return;
-                    }
+                        EscapeWhiteSpace(result.result.artists);
+                        _searchedResultCounter = result.result.artistCount;
+                        result.result.artists = PlaylistUtility.SortByRelationship(result.result.artists, _requestJsonData.s);
+                        _artistItemConfig._enabledItemsCount = result.result.artists.Count;
+                        await BindCellData(false, Network.ArtistUrl, Network.ArtistXPath, result.result.artists, _artistItemConfig, token, progress);
+                        progress.Report(TaskStatus.Running);
+                        break;
+                    case SearchType.Album:
+                        if (result.result?.albums == null)
+                        {
+                            ResetCellItem(WhereNullResult.Album, _albumItemConfig);
+                            _whereNullResult |= WhereNullResult.Album;
+                            _nullResult.SetActive(true);
+                            _isSearching = false;
+                            return;
+                        }
 
-                    ResetCellItem(WhereNullResult.Artist, _artistItemConfig);
-                    EscapeWhiteSpace(result.result.artists);
-                    _searchedResultCounter = result.result.artistCount;
-                    result.result.artists = PlaylistUtility.SortByRelationship(result.result.artists, _requestJsonData.s);
-                    _artistItemConfig._enabledItemsCount = result.result.artists.Count;
-                    await BindCellData(false, Network.ArtistUrl, Network.ArtistXPath, result.result.artists, _artistItemConfig, token, progress);
-                    progress.Report(TaskStatus.Running);
-                    break;
-                case SearchType.Album:
-                    if (result.result?.albums == null)
-                    {
                         ResetCellItem(WhereNullResult.Album, _albumItemConfig);
-                        _whereNullResult |= WhereNullResult.Album;
-                        _nullResult.SetActive(true);
-                        _isSearching = false;
-                        return;
-                    }
-
-                    ResetCellItem(WhereNullResult.Album, _albumItemConfig);
-                    EscapeWhiteSpace(result.result.albums);
-                    _searchedResultCounter = result.result.albumCount;
-                    result.result.albums = PlaylistUtility.SortByRelationship(result.result.albums, _requestJsonData.s);
-                    _albumItemConfig._enabledItemsCount = result.result.albums.Count;
-                    await BindCellData(true, Network.AlbumUrl, Network.AlbumXPath, result.result.albums, _albumItemConfig, token, progress);
-                    progress.Report(TaskStatus.Running);
-                    break;
+                        EscapeWhiteSpace(result.result.albums);
+                        _searchedResultCounter = result.result.albumCount;
+                        result.result.albums = PlaylistUtility.SortByRelationship(result.result.albums, _requestJsonData.s);
+                        _albumItemConfig._enabledItemsCount = result.result.albums.Count;
+                        await BindCellData(true, Network.AlbumUrl, Network.AlbumXPath, result.result.albums, _albumItemConfig, token, progress);
+                        progress.Report(TaskStatus.Running);
+                        break;
+                }
             }
-            
+            catch (MissingReferenceException)
+            {
+                progress.Report(TaskStatus.Faulted);
+                return;
+            }
+            catch (Exception e)
+            {
+                //绑定或排序结果时出现异常，需要退出“正在搜索中”的提示状态
+                _isSearching = false;
+                SetPreferredSize(e.Message);
+                _tipTaskQueue.AddTask(tipDisplayNum, tipFadeOutNum, FadeOut);
+                progress.Report(TaskStatus.Faulted);
+                return;
+            }
+
             progress.Report(TaskStatus.RanToCompletion);
 
             void EscapeWhiteSpace<T>(List<T> list) where T : IRelationshipSortable
             {
                 foreach (T item in list)
                 {
-                    if (item.name[0] != ' ')
+                    if (string.IsNullOrEmpty(item.name) || item.name[0] != ' ')
                         continue;
                     item.name = item.name.Substring(1);
                 }
@@ -690,7 +707,7 @@ namespace InnerMediaPlayer.UI
                 Image album = uis[i]._album;
                 try
                 {
-                    album.sprite = await _network.GetPictureAsync(song.al.picUrl);
+                    album.sprite = await _network.GetPictureAsync(song.al?.picUrl);
                 }
                 catch (HttpRequestException e)
                 {
@@ -714,13 +731,17 @@ namespace InnerMediaPlayer.UI
 
                 songName.text = song.name;
                 _expansion.Clear();
-                foreach (Artist arItem in song.ar)
+                if (song.ar != null)
                 {
-                    _expansion.Append(arItem.name);
-                    _expansion.Append(',');
+                    foreach (Artist arItem in song.ar)
+                    {
+                        _expansion.Append(arItem.name);
+                        _expansion.Append(',');
+                    }
                 }
 
-                _expansion.Remove(_expansion.Length - 1, 1);
+                if (_expansion.Length > 0)
+                    _expansion.Remove(_expansion.Length - 1, 1);
                 artist.text = _expansion.ToString();
 
                 #endregion
@@ -776,10 +797,21 @@ namespace InnerMediaPlayer.UI
                         _tipTaskQueue.AddTask(1f, 1.3f, FadeOut);
 
                         //音频添加成功提示语
-                        bool isSucceed = await Play(song.id, song.name, artist.text, song.al.picUrl, album.sprite, songResult);
+                        bool isSucceed = false;
+                        string failureMessage = null;
+                        try
+                        {
+                            isSucceed = await Play(song.id, song.name, artist.text, song.al?.picUrl, album.sprite, songResult);
+                        }
+                        catch (Exception e)
+                        {
+                            //播放过程中出现异常时需要结束“正在加载中”的提示并显示失败原因
+                            failureMessage = e.Message;
+                        }
+
                         _addSongTip.Clear();
                         _addSongTip.Append(song.name);
-                        _addSongTip.Append(isSucceed ? AddSuccessfully : $"{AddFailure}{reason}");
+                        _addSongTip.Append(isSucceed ? AddSuccessfully : $"{AddFailure}{(failureMessage ?? reason.ToString())}");
                         SetPreferredSize(_addSongTip.ToString());
                         _tipTaskQueue.AddTask(1f, 1.3f, FadeOut);
 
@@ -813,10 +845,21 @@ namespace InnerMediaPlayer.UI
                         _tipTaskQueue.AddTask(1f, 1.3f, FadeOut);
 
                         //音频添加成功提示语
-                        bool isSucceed = await AddToList(song.id, song.name, artist.text, song.al.picUrl, album.sprite, songResult);
+                        bool isSucceed = false;
+                        string failureMessage = null;
+                        try
+                        {
+                            isSucceed = await AddToList(song.id, song.name, artist.text, song.al?.picUrl, album.sprite, songResult);
+                        }
+                        catch (Exception e)
+                        {
+                            //添加过程中出现异常时需要结束“正在加载中”的提示并显示失败原因
+                            failureMessage = e.Message;
+                        }
+
                         _addSongTip.Clear();
                         _addSongTip.Append(song.name);
-                        _addSongTip.Append(isSucceed ? AddSuccessfully : $"{AddFailure}{reason}");
+                        _addSongTip.Append(isSucceed ? AddSuccessfully : $"{AddFailure}{(failureMessage ?? reason.ToString())}");
                         SetPreferredSize(_addSongTip.ToString());
                         _tipTaskQueue.AddTask(tipDisplayNum, tipFadeOutNum, FadeOut);
                     }
@@ -873,7 +916,20 @@ namespace InnerMediaPlayer.UI
                 Button openDetailPage = config._items[i]._click;
 
                 Image album = config._items[i]._image;
-                album.sprite = await _network.GetPictureAsync(item.picUrl);
+                try
+                {
+                    album.sprite = await _network.GetPictureAsync(item.picUrl);
+                }
+                catch (HttpRequestException e)
+                {
+                    SetPreferredSize(e.Message);
+                    _tipTaskQueue.AddTask(tipDisplayNum, tipFadeOutNum, FadeOut);
+                    album.sprite = null;
+                }
+                catch (MissingReferenceException)
+                {
+                    return;
+                }
                 artistText.text = item.name;
 
                 //如果有新搜索动作产生则取消原搜索动作
@@ -889,53 +945,68 @@ namespace InnerMediaPlayer.UI
                     _isSearching = true;
                     SetPreferredSize(Searching);
                     _tipTaskQueue.AddTask(tipDisplayNum, tipFadeOutNum, FadeOut);
-                    string htmlPage = await _network.GetAsync(requestUrl, "id", item.id.ToString());
-                    //从静态html中分离所需要的数据
-                    _htmlDocument.LoadHtml(htmlPage);
-                    HtmlNode node = _htmlDocument.DocumentNode.SelectSingleNode(jsonNodePath);
-                    //为空则没有元素
-                    if (node == null)
+                    try
                     {
+                        string htmlPage = await _network.GetAsync(requestUrl, "id", item.id.ToString());
+                        //从静态html中分离所需要的数据
+                        _htmlDocument.LoadHtml(htmlPage);
+                        HtmlNode node = _htmlDocument.DocumentNode.SelectSingleNode(jsonNodePath);
+                        //为空则没有元素
+                        if (node == null)
+                        {
+                            config._returnLastPanel.onClick.RemoveAllListeners();
+                            SetPreferredSize(NullResult);
+                            _tipTaskQueue.AddTask(tipDisplayNum, tipFadeOutNum, FadeOut);
+                            _isSearching = false;
+                            return;
+                        }
+                        string standardJson = Convert2StandardJson(node.InnerText);
+                        Models.Search.FullName.SearchedResult searchedResult = JsonMapper.ToObject<Models.Search.FullName.SearchedResult>(standardJson, needConvertString2Long);
+                        //打开歌曲界面
                         config._returnLastPanel.onClick.RemoveAllListeners();
-                        SetPreferredSize(NullResult);
+                        config._songContainer.gameObject.SetActive(true);
+                        config._resultContainer.gameObject.SetActive(false);
+                        _resultContainer.content = config._songContainer;
+                        config._returnLastPanel.gameObject.SetActive(true);
+                        config._returnLastPanel.onClick.AddListener(() =>
+                        {
+                            _isSearching = false;
+                            if (_searchTaskQueue.Status == TaskStatus.Running)
+                                _searchTaskQueue.Stop();
+                            config._songContainer.gameObject.SetActive(false);
+                            config._resultContainer.gameObject.SetActive(true);
+                            _resultContainer.content = config._resultContainer;
+                            config._returnLastPanel.gameObject.SetActive(false);
+                            AutoSingleTextLineRoller(config);
+                        });
+
+                        ResetSongItem(config._songsItems, false);
+                        if (searchedResult.results == null || searchedResult.results.Count == 0)
+                        {
+                            _whereNullResult |= WhereNullResult.Song;
+                            _nullResult.SetActive(true);
+                            _isSearching = false;
+                            return;
+                        }
+
+                        _searchedResultCounter = searchedResult.results.Count;
+                        searchedResult.results = PlaylistUtility.SortByRelationship(searchedResult.results, _requestJsonData.s);
+                        ExpandSongUINum(searchedResult.results.Count, config._songsItems, config._songContainer);
+                        List<ISongBindable> relationshipSortables = searchedResult.results.Cast<ISongBindable>().ToList();
+                        await BindSongData(relationshipSortables, config._songsItems, token, progress);
+                    }
+                    catch (MissingReferenceException)
+                    {
+                        progress.Report(TaskStatus.Faulted);
+                    }
+                    catch (Exception e)
+                    {
+                        //请求或解析详情页失败时需要退出“正在搜索中”的提示状态
+                        _isSearching = false;
+                        SetPreferredSize(e.Message);
                         _tipTaskQueue.AddTask(tipDisplayNum, tipFadeOutNum, FadeOut);
-                        _isSearching = false;
-                        return;
+                        progress.Report(TaskStatus.Faulted);
                     }
-                    string standardJson = Convert2StandardJson(node.InnerText);
-                    Models.Search.FullName.SearchedResult searchedResult = JsonMapper.ToObject<Models.Search.FullName.SearchedResult>(standardJson, needConvertString2Long);
-                    //打开歌曲界面
-                    config._returnLastPanel.onClick.RemoveAllListeners();
-                    config._songContainer.gameObject.SetActive(true);
-                    config._resultContainer.gameObject.SetActive(false);
-                    _resultContainer.content = config._songContainer;
-                    config._returnLastPanel.gameObject.SetActive(true);
-                    config._returnLastPanel.onClick.AddListener(() =>
-                    {
-                        _isSearching = false;
-                        if (_searchTaskQueue.Status == TaskStatus.Running)
-                            _searchTaskQueue.Stop();
-                        config._songContainer.gameObject.SetActive(false);
-                        config._resultContainer.gameObject.SetActive(true);
-                        _resultContainer.content = config._resultContainer;
-                        config._returnLastPanel.gameObject.SetActive(false);
-                        AutoSingleTextLineRoller(config);
-                    });
-
-                    ResetSongItem(config._songsItems, false);
-                    if (searchedResult.results == null || searchedResult.results.Count == 0)
-                    {
-                        _whereNullResult |= WhereNullResult.Song;
-                        _nullResult.SetActive(true);
-                        _isSearching = false;
-                        return;
-                    }
-
-                    _searchedResultCounter = searchedResult.results.Count;
-                    searchedResult.results = PlaylistUtility.SortByRelationship(searchedResult.results, _requestJsonData.s);
-                    ExpandSongUINum(searchedResult.results.Count, config._songsItems, config._songContainer);
-                    List<ISongBindable> relationshipSortables = searchedResult.results.Cast<ISongBindable>().ToList();
-                    await BindSongData(relationshipSortables, config._songsItems, token, progress);
                 }
 
                 string Convert2StandardJson(string json)
@@ -1005,17 +1076,29 @@ namespace InnerMediaPlayer.UI
         private async Task<bool> Play(long id,string songName,string artist,string albumUrl, Sprite album, SongResult songResult)
         {
             _loadingSongsId.Add(id);
-            bool isSuccess = await _playlistUtility.PlayAsync(id, songName, artist, albumUrl, album, _lyric, _playList, _nowPlaying, songResult);
-            _loadingSongsId.Remove(id);
-            return isSuccess;
+            try
+            {
+                return await _playlistUtility.PlayAsync(id, songName, artist, albumUrl, album, _lyric, _playList, _nowPlaying, songResult);
+            }
+            finally
+            {
+                //出现异常时也要移除加载中标记，否则该歌曲会被一直视为正在加载
+                _loadingSongsId.Remove(id);
+            }
         }
 
         private async Task<bool> AddToList(long id, string songName, string artist, string albumUrl, Sprite album, SongResult songResult)
         {
             _loadingSongsId.Add(id);
-            bool isSuccess = await _playlistUtility.AddAsync(true, id, songName, artist, albumUrl, album, _lyric, _playList, _nowPlaying, songResult);
-            _loadingSongsId.Remove(id);
-            return isSuccess;
+            try
+            {
+                return await _playlistUtility.AddAsync(true, id, songName, artist, albumUrl, album, _lyric, _playList, _nowPlaying, songResult);
+            }
+            finally
+            {
+                //出现异常时也要移除加载中标记，否则该歌曲会被一直视为正在加载
+                _loadingSongsId.Remove(id);
+            }
         }
 
         private void ResetSongItem(IList<SongDetail> songs, bool isSearchDirectly)

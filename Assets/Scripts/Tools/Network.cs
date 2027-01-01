@@ -302,10 +302,29 @@ namespace InnerMediaPlayer.Tools
 
         internal async Task<Texture2D> GetTextureAsync(string url, params string[] keyValue)
         {
-            Uri uri = CombineUri(url, keyValue);
+            //部分搜索结果（如未上传头像的歌手）的图片地址为空，此时不发起请求直接返回空
+            if (string.IsNullOrWhiteSpace(url))
+                return null;
+            Uri uri;
+            try
+            {
+                uri = CombineUri(url, keyValue);
+            }
+            catch (Exception e)
+            {
+                //图片地址格式错误时转换为统一的请求异常，便于调用方提示错误信息
+                throw new HttpRequestException(e.Message);
+            }
             using UnityWebRequest unityWebRequest = UnityWebRequestTexture.GetTexture(uri);
             SetRequestHeaders(unityWebRequest, string.Empty);
-            await unityWebRequest.SendWebRequest();
+            try
+            {
+                await unityWebRequest.SendWebRequest();
+            }
+            catch (InvalidOperationException e)
+            {
+                throw new HttpRequestException(e.Message);
+            }
             if (unityWebRequest.result == UnityWebRequest.Result.Success)
                 return DownloadHandlerTexture.GetContent(unityWebRequest);
             if (unityWebRequest.error.Contains("404"))
@@ -336,8 +355,13 @@ namespace InnerMediaPlayer.Tools
 
         internal Uri CombineUri(string url, params string[] keyValue)
         {
+            if (string.IsNullOrWhiteSpace(url))
+                throw new ArgumentException($"需要组合的地址为空。Url:\"{url}\"");
             if (keyValue.Length % 2 != 0)
                 throw new ArgumentException($"需要的键值对的长度不正确。Length:{keyValue.Length}");
+            //接口返回的部分图片地址仍为 http，而 Unity 6 默认不允许不安全的连接，统一升级为 https
+            if (url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+                url = "https://" + url.Substring("http://".Length);
             UriBuilder uriBuilder = new UriBuilder(url);
             StringBuilder stringBuilder = new StringBuilder();
 

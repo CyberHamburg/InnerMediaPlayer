@@ -41,7 +41,17 @@ namespace InnerMediaPlayer.UI
             {
                 _background.SetActive(false);
                 _tipBackground.gameObject.SetActive(true);
-                bool successful = await _playlistUtility.LoadFromFileAsync(_tipText, lyric, playList, nowPlaying, SetPreferredSize);
+                bool successful = false;
+                try
+                {
+                    successful = await _playlistUtility.LoadFromFileAsync(_tipText, lyric, playList, nowPlaying, SetPreferredSize);
+                }
+                catch (Exception e)
+                {
+                    //读取或加载过程中出现异常时退出加载状态，显示原因并允许关闭界面
+                    SetPreferredSize($"{DownloadSongError}, {e.Message}");
+                }
+
                 if (successful)
                 {
                     SetActiveFalse();

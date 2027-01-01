@@ -101,6 +101,11 @@ namespace InnerMediaPlayer.UI
             {
                 while (!_needScrollAutomatically && !_mediator._needScrollAutomatically)
                 {
+                    if (token.IsCancellationRequested)
+                    {
+                        progress.Report(TaskStatus.Canceled);
+                        yield break;
+                    }
                     yield return null;
                 }
 

@@ -31,6 +31,12 @@ namespace InnerMediaPlayer.Tools
         }
 
         internal void Cancel() => _token.Cancel();
+
+        internal void Reset()
+        {
+            _token.Dispose();
+            _token = new System.Threading.CancellationTokenSource();
+        }
     }
 
     /// <summary>
@@ -39,63 +45,89 @@ namespace InnerMediaPlayer.Tools
     internal class TaskQueue
     {
         private readonly Queue<Func<CancellationTokenSource, IProgress<TaskStatus>, Task>> _taskQueue;
-        protected Func<CancellationTokenSource, IProgress<TaskStatus>, Task> _runningFunc;
+        private readonly Queue<string> _taskNames;
         protected TaskProgress process;
         protected CancellationTokenSource cancelTokenSource;
-        protected bool waitForCancel;
+        private bool _isRunning;
 
         protected internal TaskStatus Status => process.Status;
 
         internal TaskQueue()
         {
             _taskQueue = new Queue<Func<CancellationTokenSource, IProgress<TaskStatus>, Task>>(3);
+            _taskNames = new Queue<string>(3);
             cancelTokenSource = new CancellationTokenSource();
             process = new TaskProgress();
         }
 
         internal void AddTask(Func<CancellationTokenSource, IProgress<TaskStatus>, Task> taskFunc)
         {
-            if (_taskQueue.Count == 0 && !waitForCancel)
-                _taskQueue.Enqueue(taskFunc);
+            EnqueueTask(taskFunc.Method.Name, taskFunc);
+        }
+
+        protected void EnqueueTask(string methodName, Func<CancellationTokenSource, IProgress<TaskStatus>, Task> taskFunc)
+        {
+            _taskQueue.Enqueue(taskFunc);
+            _taskNames.Enqueue(methodName);
+            //已经有运行循环时新的任务会由该循环接着执行；若此时有任务正在运行则先将其取消
+            if (_isRunning)
+            {
+                if (process.Status == TaskStatus.Running)
+                    cancelTokenSource.Cancel();
+                return;
+            }
+
             Run();
         }
 
         private async void Run()
         {
-            while (_taskQueue.Count > 0 && !waitForCancel)
+            _isRunning = true;
+            try
             {
-                _runningFunc = _taskQueue.Dequeue();
-                if (process is { Status: TaskStatus.Running })
+                while (_taskQueue.Count > 0)
                 {
-                    Stop();
-                    while (process.Status == TaskStatus.Running)
+                    //每次开始新任务前重置取消令牌，避免上一次停止任务时遗留的取消状态立即取消新任务
+                    cancelTokenSource.Reset();
+                    string methodName = _taskNames.Dequeue();
+                    Func<CancellationTokenSource, IProgress<TaskStatus>, Task> runningFunc = _taskQueue.Dequeue();
+                    try
                     {
-                        waitForCancel = true;
-                        await Task.Yield();
+                        await runningFunc(cancelTokenSource, process);
                     }
+                    catch (MissingReferenceException)
+                    {
+                        return;
+                    }
+                    catch (Exception e)
+                    {
+                        //任务中未处理的异常不能使任务状态一直停留在运行中，否则后续任务将一直等待
+                        Debug.LogException(e);
+                        ((IProgress<TaskStatus>)process).Report(TaskStatus.Faulted);
+                    }
+#if UNITY_DEBUG
+                    Debug.Log($"{methodName}任务运行完成，状态:{process.Status}");
+#endif
                 }
-
-                waitForCancel = false;
-                try
-                {
-                    await _runningFunc(cancelTokenSource, process);
-                }
-                catch (MissingReferenceException)
-                {
-                    return;
-                }
+            }
+            finally
+            {
+                _isRunning = false;
             }
         }
 
         internal virtual void Stop()
         {
-            Stop(_runningFunc == null ? GetType().Name : _runningFunc.Method.Name);
+            Stop(GetType().Name);
         }
 
         protected void Stop(string methodName)
         {
             if (cancelTokenSource == null)
                 throw new NullReferenceException("取消令牌为空");
+            //没有正在运行的任务时停止队列不能取消令牌，否则取消状态会被遗留下来并立即取消下一个任务
+            if (process.Status != TaskStatus.Running)
+                return;
 #if UNITY_DEBUG
             Debug.Log($"停止{methodName}任务运行");
 #endif
@@ -114,58 +146,15 @@ namespace InnerMediaPlayer.Tools
     /// </summary>
     internal class TaskQueue<TParam1> : TaskQueue
     {
-        private readonly Queue<Func<TParam1, CancellationTokenSource, IProgress<TaskStatus>, Task>> _taskQueue;
-        protected new Func<TParam1, CancellationTokenSource, IProgress<TaskStatus>, Task> _runningFunc;
-
-        internal TaskQueue()
-        {
-            _taskQueue = new Queue<Func<TParam1, CancellationTokenSource, IProgress<TaskStatus>, Task>>(3);
-            cancelTokenSource = new CancellationTokenSource();
-        }
-
         internal void AddTask(TParam1 param1, Func<TParam1, CancellationTokenSource, IProgress<TaskStatus>, Task> taskFunc)
         {
-            if (_taskQueue.Count == 0 && !waitForCancel)
-                _taskQueue.Enqueue(taskFunc);
-            Run(param1);
-        }
-
-        private async void Run(TParam1 param1)
-        {
-            while (_taskQueue.Count > 0 && !waitForCancel)
-            {
-                _runningFunc = _taskQueue.Dequeue();
-                if (process is { Status: TaskStatus.Running })
-                {
-                    Stop();
-                    while (process.Status == TaskStatus.Running)
-                    {
-                        waitForCancel = true;
-                        await Task.Yield();
-                    }
-                }
-
-                waitForCancel = false;
-                try
-                {
-                    await _runningFunc(param1, cancelTokenSource, process);
-                }
-                catch (MissingReferenceException)
-                {
-                    return;
-                }
-            }
+            EnqueueTask(taskFunc.Method.Name, (token, progress) => taskFunc(param1, token, progress));
         }
 
         internal new void Binder<T>(T t) where T : ITaskQueueBinding<TParam1>
         {
             t.CallBack?.Invoke();
             AddTask(t.Param1, t.Func);
-        }
-
-        internal override void Stop()
-        {
-            Stop(_runningFunc == null ? GetType().Name : _runningFunc.Method.Name);
         }
     }
 
@@ -174,58 +163,15 @@ namespace InnerMediaPlayer.Tools
     /// </summary>
     internal class TaskQueue<TParam1, TParam2> : TaskQueue<TParam1>
     {
-        private readonly Queue<Func<TParam1, TParam2, CancellationTokenSource, IProgress<TaskStatus>, Task>> _taskQueue;
-        protected new Func<TParam1, TParam2, CancellationTokenSource, IProgress<TaskStatus>, Task> _runningFunc;
-
-        internal TaskQueue()
-        {
-            _taskQueue = new Queue<Func<TParam1, TParam2, CancellationTokenSource, IProgress<TaskStatus>, Task>>(3);
-            cancelTokenSource = new CancellationTokenSource();
-        }
-
         internal void AddTask(TParam1 param1, TParam2 param2, Func<TParam1, TParam2, CancellationTokenSource, IProgress<TaskStatus>, Task> taskFunc)
         {
-            if (_taskQueue.Count == 0 && !waitForCancel) 
-                _taskQueue.Enqueue(taskFunc);
-            Run(param1, param2);
-        }
-
-        private async void Run(TParam1 param1, TParam2 param2)
-        {
-            while (_taskQueue.Count > 0 && !waitForCancel)
-            {
-                _runningFunc = _taskQueue.Dequeue();
-                if (process.Status == TaskStatus.Running)
-                {
-                    Stop();
-                    while (process.Status == TaskStatus.Running)
-                    {
-                        waitForCancel = true;
-                        await Task.Yield();
-                    }
-                }
-
-                waitForCancel = false;
-                try
-                {
-                    await _runningFunc(param1, param2, cancelTokenSource, process);
-                }
-                catch (MissingReferenceException)
-                {
-                    return;
-                }
-            }
+            EnqueueTask(taskFunc.Method.Name, (token, progress) => taskFunc(param1, param2, token, progress));
         }
 
         internal new void Binder<T>(T t) where T : ITaskQueueBinding<TParam1, TParam2>
         {
             t.CallBack?.Invoke();
             AddTask(t.Param1, t.Param2, t.Func);
-        }
-
-        internal override void Stop()
-        {
-            Stop(_runningFunc == null ? GetType().Name : _runningFunc.Method.Name);
         }
     }
 
@@ -234,59 +180,15 @@ namespace InnerMediaPlayer.Tools
     /// </summary>
     internal class TaskQueue<TParam1, TParam2, TParam3> : TaskQueue<TParam1, TParam2>
     {
-        private readonly Queue<Func<TParam1, TParam2, TParam3, CancellationTokenSource, IProgress<TaskStatus>, Task>> _taskQueue;
-        protected new Func<TParam1, TParam2, TParam3, CancellationTokenSource, IProgress<TaskStatus>, Task> _runningFunc;
-
-        internal TaskQueue()
+        internal void AddTask(TParam1 param1, TParam2 param2, TParam3 param3, Func<TParam1, TParam2, TParam3, CancellationTokenSource, IProgress<TaskStatus>, Task> taskFunc)
         {
-            _taskQueue = new Queue<Func<TParam1, TParam2, TParam3, CancellationTokenSource, IProgress<TaskStatus>, Task>>(3);
-            cancelTokenSource = new CancellationTokenSource();
-        }
-
-        internal void AddTask(TParam1 param1, TParam2 param2, TParam3 param3,
-            Func<TParam1, TParam2, TParam3, CancellationTokenSource, IProgress<TaskStatus>, Task> taskFunc)
-        {
-            if (_taskQueue.Count == 0 && !waitForCancel)
-                _taskQueue.Enqueue(taskFunc);
-            Run(param1, param2, param3);
-        }
-
-        private async void Run(TParam1 param1, TParam2 param2, TParam3 param3)
-        {
-            while (_taskQueue.Count > 0 && !waitForCancel)
-            {
-                _runningFunc = _taskQueue.Dequeue();
-                if (process.Status == TaskStatus.Running)
-                {
-                    Stop();
-                    while (process.Status == TaskStatus.Running)
-                    {
-                        waitForCancel = true;
-                        await Task.Yield();
-                    }
-                }
-
-                waitForCancel = false;
-                try
-                {
-                    await _runningFunc(param1, param2, param3, cancelTokenSource, process);
-                }
-                catch (MissingReferenceException)
-                {
-                    return;
-                }
-            }
+            EnqueueTask(taskFunc.Method.Name, (token, progress) => taskFunc(param1, param2, param3, token, progress));
         }
 
         internal new void Binder<T>(T t) where T : ITaskQueueBinding<TParam1, TParam2, TParam3>
         {
             t.CallBack?.Invoke();
             AddTask(t.Param1, t.Param2, t.Param3, t.Func);
-        }
-
-        internal override void Stop()
-        {
-            Stop(_runningFunc == null ? GetType().Name : _runningFunc.Method.Name);
         }
     }
 }

@@ -283,21 +283,24 @@ namespace InnerMediaPlayer.Base
         /// <param name="background"></param>
         internal static void SetPreferredSize(float maxWidth, Text text, RectTransform background)
         {
-            Vector2 imageSize = background.rect.size;
-            Vector2 textSize = text.rectTransform.rect.size;
-            float heightGap = Mathf.Abs(imageSize.y - textSize.y);
-            float widthGap = Mathf.Abs(imageSize.x - textSize.x);
             RectTransform rectTransform = text.rectTransform;
-            Vector2 originalSize = rectTransform.sizeDelta;
-            originalSize.x = text.preferredWidth < maxWidth ? text.preferredWidth : maxWidth;
-            rectTransform.sizeDelta = originalSize;
-            originalSize.y = text.preferredHeight;
-            // ReSharper disable once Unity.InefficientPropertyAccess
-            rectTransform.sizeDelta = originalSize;
-            originalSize.x += widthGap;
-            originalSize.y += heightGap;
-            background.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, originalSize.x);
-            background.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, originalSize.y);
+            //按 rect 尺寸（而不是 sizeDelta）计算背景与文本之间的设计边距，兼容拉伸锚点与未激活的物体
+            Vector2 backgroundSize = background.rect.size;
+            Vector2 textSize = rectTransform.rect.size;
+            float heightGap = Mathf.Max(0f, backgroundSize.y - textSize.y);
+            float widthGap = Mathf.Max(0f, backgroundSize.x - textSize.x);
+            //背景横向为拉伸锚点时，其宽度不代表设计边距，此时横向留白取竖直留白
+            if (!Mathf.Approximately(background.anchorMin.x, background.anchorMax.x))
+                widthGap = heightGap;
+            //先设置文本宽度，preferredHeight 依赖当前 rect 的宽度
+            float textWidth = text.preferredWidth < maxWidth ? text.preferredWidth : maxWidth;
+            rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, textWidth);
+            float textHeight = text.preferredHeight;
+            //背景尺寸 = 文本尺寸 + 设计边距，最后再把文本 rect 设置为最终尺寸
+            background.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, textWidth + widthGap);
+            background.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, textHeight + heightGap);
+            rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, textWidth);
+            rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, textHeight);
         }
     }
 }

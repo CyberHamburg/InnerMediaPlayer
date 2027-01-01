@@ -73,11 +73,21 @@ namespace InnerMediaPlayer.Logical
                 _stringBuilder.Append(format);
                 _stringBuilder.Replace("{0}", (i + 1).ToString());
                 text.text = _stringBuilder.ToString();
-                Sprite sprite = await _network.GetPictureAsync(cell.PictureUrl);
-                bool playNow = i == cells.Count - 1;
-                SongResult songResult = await _network.GetSongResultDetailAsync(cell.Id);
-                isSucceed &= await AddAsync(playNow, cell.Id, cell.Name, cell.Artist, cell.PictureUrl, sprite, lyric, playList, nowPlaying, songResult);
-                if (isSucceed) 
+                try
+                {
+                    Sprite sprite = await _network.GetPictureAsync(cell.PictureUrl);
+                    bool playNow = i == cells.Count - 1;
+                    SongResult songResult = await _network.GetSongResultDetailAsync(cell.Id);
+                    isSucceed = await AddAsync(playNow, cell.Id, cell.Name, cell.Artist, cell.PictureUrl, sprite, lyric, playList, nowPlaying, songResult);
+                }
+                catch (Exception e)
+                {
+                    //单个歌曲出现异常时退出加载状态并显示原因，避免界面一直停留在“正在加载”提示上
+                    setPreferredSize($"{LocalList.DownloadSongError}, 加载此歌曲时出错: Name:{cell.Name}, Id:{cell.Id}, 原因: {e.Message}");
+                    return false;
+                }
+
+                if (isSucceed)
                     continue;
                 setPreferredSize($"{LocalList.DownloadSongError}, 加载此歌曲时出错: Name:{cell.Name}, Id:{cell.Id}");
                 return false;
