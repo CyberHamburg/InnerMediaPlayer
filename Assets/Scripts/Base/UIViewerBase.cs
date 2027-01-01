@@ -292,8 +292,10 @@ namespace InnerMediaPlayer.Base
             //背景横向为拉伸锚点时，其宽度不代表设计边距，此时横向留白取竖直留白
             if (!Mathf.Approximately(background.anchorMin.x, background.anchorMax.x))
                 widthGap = heightGap;
-            //先设置文本宽度，preferredHeight 依赖当前 rect 的宽度
-            float textWidth = text.preferredWidth < maxWidth ? text.preferredWidth : maxWidth;
+            //先设置文本宽度，preferredHeight 依赖当前 rect 的宽度；
+            //preferredWidth 已是按不换行计算的完整宽度，但 rect 会按像素对齐，宽度恰好等于 preferredWidth 时可能被判定为放不下而误换行，
+            //因此加 1 像素余量（超过 maxWidth 时仍按 maxWidth 截断）
+            float textWidth = Mathf.Min(text.preferredWidth + 1f, maxWidth);
             rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, textWidth);
             float textHeight = text.preferredHeight;
             //背景尺寸 = 文本尺寸 + 设计边距，最后再把文本 rect 设置为最终尺寸
