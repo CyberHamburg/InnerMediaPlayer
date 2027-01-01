@@ -261,6 +261,9 @@ namespace InnerMediaPlayer.Tools
 
         internal async Task<AudioClip> GetAudioClipAsync(string url, string md5, AudioType audioType, string songType = "")
         {
+            //接口返回的部分歌曲地址仍为 http，而 Unity 6 默认不允许不安全的连接，统一升级为 https
+            if (url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+                url = "https://" + url.Substring("http://".Length);
             using UnityWebRequest unityWebRequest = UnityWebRequestMultimedia.GetAudioClip(url, audioType);
             SetRequestHeaders(unityWebRequest, string.Empty);
             await unityWebRequest.SendWebRequest();

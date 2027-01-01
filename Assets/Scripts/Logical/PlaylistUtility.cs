@@ -124,8 +124,9 @@ namespace InnerMediaPlayer.Logical
                 clip = await _network.GetAudioClipAsync(songResult);
                 await lyric.InstantiateLyricAsync(id, album.texture);
             }
-            catch (Exception)
+            catch (Exception e)
             {
+                Debug.LogException(e);
                 return false;
             }
 
@@ -153,8 +154,9 @@ namespace InnerMediaPlayer.Logical
                 clip = await _network.GetAudioClipAsync(songResult);
                 await lyric.InstantiateLyricAsync(id, album.texture);
             }
-            catch (Exception)
+            catch (Exception e)
             {
+                Debug.LogException(e);
                 return false;
             }
             if (clip != null)
